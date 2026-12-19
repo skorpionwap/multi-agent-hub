@@ -211,22 +211,19 @@ def cmd_post(a):
     sid = sess(c, a)
     de = cine(a, obligatoriu=True, c=c, sid=sid)
     text = ident.semneaza(ident.client_id(), de, read_text(a), sid)  # un subagent care vorbește ca părintele se semnează
-    # permisiuni aplicate: contractul de intrare leagă postarea (citire nu postează, decizie doar owner)
-    gandire.guard_post(c, sid, de, tip=a.tip)
-    # hook-uri de gândire: garda de fază (generare/atac) + acordul scump în dezbatere activă
-    avertisment = gandire.phase_guard(c, sid, de, text, tip=a.tip)
-    if gandire.active_brainstorm(c, sid):
-        gandire.agreement_guard(text)
-    r = core.post(c, sid, de, text, a.catre, a.tip, a.raspuns_la)
-    print(f"ok #{r['n']}")
-    if avertisment:
-        print(avertisment)
-    try:
-        rulate = acp.rutare_mentiuni(c, sid, de, text)
-        for h in rulate:
-            print(f"→ prompt trimis agentului ACP «{h}»")
-    except (core.CanalError, acp.AcpError) as e:
-        print(f"⚠️ mențiunea nu s-a putut ruta: {e}")
+    # același drum ca UI/MCP/extensie: gărzi + idempotență + livrări ACP.
+    # Semnătura subagentului (ident.semneaza, mai sus) se păstrează.
+    r = acp.post_in_canal(c, sid, de, text, catre=a.catre, tip=a.tip,
+                          raspuns_la=a.raspuns_la,
+                          idempotency_key=getattr(a, "cheie_idempotenta", None))
+    print(f"ok #{r['n']}" + (" (duplicat — mesaj existent)" if r.get("duplicat") else ""))
+    if r.get("avertisment"):
+        print(r["avertisment"])
+    for liv in r.get("livrari", []):
+        if liv["status"] == "in_asteptare":
+            print(f"→ mesaj în așteptare la agentul ACP «{liv['handle']}» (canalul de așteptare)")
+        elif liv["status"] == "agent_oprit":
+            print(f"⏸ agentul ACP «{liv['handle']}» e oprit — mesajul îl așteaptă la pornire")
 
 
 def fmt(m):
@@ -1552,6 +1549,7 @@ def main():
     q.add_argument("--catre", default="toți")
     q.add_argument("--tip", default="info", choices=list(core.TIPURI) + list(core.TIP_ALIASES))
     q.add_argument("--raspuns-la", type=int)
+    q.add_argument("--cheie-idempotenta", help="retrimiterea cu aceeași cheie nu dublează mesajul")
     q.add_argument("--text", help="textul, sau «-» ca să-l citești de pe stdin (recomandat)")
     q.add_argument("--fisier", help="citește textul dintr-un fișier")
 
@@ -1730,8 +1728,8 @@ def main():
     q.add_argument("--config-acp", action="append", metavar="ID=VALOARE",
                    help="opțiune de configurare ACP la pornire (repetabil; ex. thought_level=high)")
     q.add_argument("--mod-acp", help="modul ACP al sesiunii la pornire (session/set_mode)")
-    q.add_argument("--mod-permisiune", choices=list(acp.MODURI_PERMISIUNE), default="intreaba",
-                   help="legea permisiunilor: intreaba (owner-ul decide tot, implicit) | "
+    q.add_argument("--mod-permisiune", choices=list(acp.MODURI_PERMISIUNE), default=None,
+                   help="legea permisiunilor: deplin (implicit la invitare de owner — încrederea e în invitație) | intreaba (owner-ul decide tot) | "
                         "deplin (lege — acces absolut, îl acordă doar owner-ul)")
 
     q = with_sess(sub("acp", cmd_acp, "agenți porniți prin ACP: lista | presetari | sondeaza | prompt | slash | "
@@ -1796,7 +1794,7 @@ def main():
     q.add_argument("--criterii")
     q.add_argument("--buget", help="bugetul de dezbatere (tokeni/timp)")
     q.add_argument("--nivel", default="complet", choices=list(gandire.NIVELURI_BRAINSTORM),
-                   help="minimal: runda oarbă + cartografiere + elemente la cerere | complet: toate fazele")
+                   help="minimal: runda oarbă sigilată + cartografiere + contraargument obligatoriu | complet: toate fazele")
     q.add_argument("--prag", default="mare", choices=["mic", "mare"],
                    help="peste prag (mare): runda oarbă sigilată e obligatorie")
     q.add_argument("--anonim", action="store_true", help="anonimat temporar până după atac")

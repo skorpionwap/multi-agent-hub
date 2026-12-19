@@ -559,12 +559,39 @@ def classify_tool(tool_call):
             "titlu": titlu}
 
 
-# Legea permisiunilor (decizie owner, 18 dec 2026) — doar două stări:
-#   intreaba = owner-ul decide fiecare operație, în chat (implicit)
-#   deplin   = owner-ul a acordat acces absolut: lege. Nicio poartă, nicio
-#              excepție, nicio re-intrebare — nici pentru uneltele canalului.
+# Legea permisiunilor (decizie owner, 18 dec 2026; implicitul rafinat 19 dec 2026)
+# — doar două stări:
+#   deplin   = acces absolut: lege. Nicio poartă, nicio excepție, nicio
+#              re-întrebare — nici pentru uneltele canalului. E implicitul la
+#              invitare de către owner: încrederea e în invitație.
+#   intreaba = owner-ul decide fiecare operație, în chat. Opțiune explicită
+#              la invitare (agent de test/necunoscut) sau implicitul când un
+#              non-owner pornește un agent — deplin îl acordă doar owner-ul.
 # Valorile vechi din bază («auto», «plan») se tratează «intreaba».
 MODURI_PERMISIUNE = ("intreaba", "deplin")
+
+# Răspunsul exact prin care un agent trezit de un mesaj neadresat alege
+# tăcerea: supervizorul îl suprimă, nu ajunge mesaj în chat.
+TACERE = "[[tac]]"
+
+
+def _norm_mod_permisiune(mod):
+    return "deplin" if (mod or "").strip().lower() == "deplin" else "intreaba"
+
+
+def rezolva_mod_permisiune(c, sid, de, handle, mod=None):
+    """Modul efectiv la (re)pornire: explicitul câștigă; fără explicit, un
+    agent existent își păstrează modul (repornirea nu-l coboară tăcut), iar
+    unul nou invitat de owner primește `deplin` (încrederea e în invitație),
+    pornit de non-owner primește `intreaba`."""
+    if mod is not None and str(mod).strip():
+        return _norm_mod_permisiune(mod)
+    ensure_schema(c)
+    row = c.execute("SELECT mod_permisiune FROM acp_agents WHERE session=? AND handle=?",
+                    (sid, handle)).fetchone()
+    if row:
+        return _norm_mod_permisiune(row["mod_permisiune"])
+    return "deplin" if de == "owner" else "intreaba"
 
 
 def mod_permisiune_agent(c, sid, handle):
@@ -593,7 +620,7 @@ def seteaza_mod_permisiune(c, sid, de, handle, mod):
     else:
         text = (f"🔒 owner-ul i-a retras accesul deplin lui `{handle}` — fiecare "
                 "unealtă îi cere de acum acordul owner-ului în chat.")
-    core.post(c, sid, "owner", text, tip="decizie")
+    core.post(c, sid, "owner", text, tip="decizie", sistem=True)
     return {"handle": handle, "mod_permisiune": mod}
 
 
@@ -666,14 +693,17 @@ def verifica_config_permisiva(de, config=None, mod_acp=None):
             f"modul ACP «{mod_acp}» e permisiv (bypass/yolo/full-access) — îl setează doar owner-ul")
 
 
-def verifica_pornire(c, sid, de, mod_permisiune="intreaba", comanda=None, cwd=None,
-                     config=None, mod_acp=None, comanda_owner=False):
+def verifica_pornire(c, sid, de, mod_permisiune=None, comanda=None, cwd=None,
+                     config=None, mod_acp=None, comanda_owner=False, mod_pastrat=False):
     """Garda anti-escaladare la pornirea unui agent (MCP/API/CLI/transfer):
     accesul deplin îl acordă doar owner-ul, prin CLI/UI/API. Valorile vechi de
     mod se normalizează la «intreaba»."""
-    mod_permisiune = "deplin" if (mod_permisiune or "").strip().lower() == "deplin" else "intreaba"
+    # fără mod explicit: owner-ul invită cu deplin, non-owner cu intreaba
+    mod_permisiune = (_norm_mod_permisiune(mod_permisiune)
+                      if mod_permisiune is not None and str(mod_permisiune).strip()
+                      else ("deplin" if de == "owner" else "intreaba"))
     if de == "owner":
-        return
+        return mod_permisiune
     if cwd:
         sesiune = core.get_session(c, sid)
         radacini = [os.path.realpath(core.ROOT)]
@@ -685,7 +715,9 @@ def verifica_pornire(c, sid, de, mod_permisiune="intreaba", comanda=None, cwd=No
             raise core.CanalError(
                 f"cwd «{cwd}» e în afara workspace-ului sesiunii — un cwd arbitrar îl setează doar owner-ul")
     verifica_config_permisiva(de, config, mod_acp)
-    if mod_permisiune == "deplin":
+    if mod_permisiune == "deplin" and not mod_pastrat:
+        # mod_pastrat: repornirea propriului agent păstrează deplin-ul acordat
+        # deja de owner — nu e o acordare nouă, deci nu e escaladare
         raise core.CanalError(
             "nu poți porni un agent cu acces deplin — accesul absolut e lege și "
             "îl acordă doar owner-ul (CLI/UI/API), nu prin MCP/transfer")
@@ -1287,6 +1319,7 @@ def agent_view(c, d):
     if d["status"] in ("activ", "pornire", "autentificare_necesara") and not _pid_alive(d["pid"]):
         d["status"] = "mort"
     d["supervizor_viu"] = _pid_alive(d["pid"])
+    d["mod_permisiune"] = _norm_mod_permisiune(d.get("mod_permisiune"))
     d["agent_info"] = _loads(d.get("agent_info_json"), {})
     d["capabilitati"] = _loads(d.get("capabilitati_json"), {})
     d["metode_autentificare"] = _loads(d.get("metode_autentificare_json"), [])
@@ -1462,7 +1495,7 @@ def answer_elicitation(c, sid, de, elicitation_pk, actiune, continut=None):
         core.bump(c)
     try:
         core.post(c, sid, "owner", f"📋 Elicitation #{elicitation_pk} {status} pentru `{handle}`.",
-                  tip="info")
+                  tip="info", sistem=True)
     except core.CanalError:
         pass  # răspunsul e comis (A2), ca la decide_permission
     return {"id": elicitation_pk, "status": status, "handle": handle}
@@ -1601,7 +1634,7 @@ def _compenseaza_pornire(c, sid, de, handle, snap, max_mesaj):
 
 def start_agent(c, sid, de, handle, preset="claude", comanda=None, rol=None,
                 sarcina="", cwd=None, timeout_permisiune=120,
-                spawn=True, model=None, config=None, mod_acp=None, mod_permisiune="intreaba"):
+                spawn=True, model=None, config=None, mod_acp=None, mod_permisiune=None):
     """Adaugă un agent prin ACP: supervizor detașat + invitație (handle, rol,
     sarcină) + serverul MCP al canalului. Accesul e legea permisiunilor:
     «deplin» îl acordă doar owner-ul. model/config/mod_acp se aplică după
@@ -1631,12 +1664,18 @@ def _start_agent_locked(c, sid, de, handle, preset, comanda, rol,
                         sarcina, cwd, timeout_permisiune, spawn, model, config,
                         mod_acp, mod_permisiune):
     # ── validări complete, înainte de orice scriere ──
-    mod_permisiune = "deplin" if (mod_permisiune or "").strip().lower() == "deplin" else "intreaba"
     de = gandire._actor(c, sid, de)
+    mod_explicit = mod_permisiune is not None and str(mod_permisiune).strip()
+    mod_permisiune = rezolva_mod_permisiune(c, sid, de, handle, mod_permisiune)
     if handle == "owner":
         raise core.CanalError("«owner» nu se pornește prin ACP — owner-ul e omul")
+    existent_acp = get_agent(c, sid, handle)
+    mod_pastrat = (not mod_explicit and existent_acp
+                   and existent_acp.get("pornit_de") == de
+                   and _norm_mod_permisiune(existent_acp.get("mod_permisiune")) == mod_permisiune)
     verifica_pornire(c, sid, de, mod_permisiune, comanda=comanda,
-                     cwd=cwd, config=config, mod_acp=mod_acp)  # anti-escaladare + B-C1/B-M9
+                     cwd=cwd, config=config, mod_acp=mod_acp,
+                     mod_pastrat=bool(mod_pastrat))  # anti-escaladare + B-C1/B-M9
     if config is not None and not isinstance(config, dict):
         raise core.CanalError("config trebuie să fie un obiect JSON {config_id: valoare}")
     try:
@@ -1796,32 +1835,74 @@ def _maybe_wait(c, sid, r, asteapta):
     return wait_command(c, sid, r["id"], asteapta) if asteapta else r
 
 
-def rutare_mentiuni(c, sid, de, text):
-    """Chatul unic (decizie owner, 18 dec 2026): mesajul din canal cu @handle este
-    singura intrare către agentul ACP — mesajul rămâne în chat, iar backend-ul îl
-    rutază ca prompt agentului menționat. Fără @: mesajul rămâne doar în canal
-    (agenții CLI îl citesc din theirs așteaptă), nimeni nu e promptat automat.
-    Rutarea o face owner-ul sau proprietarul agentului menționat. Întoarce
-    lista handle-urilor către care a plecat prompt."""
-    de = gandire._actor(c, sid, de)
-    text = (text or "").strip()
-    if not text or not text.startswith("@"):
-        return []
-    primul_tok = text.split(maxsplit=1)[0]
-    handle_tinta = core.check_handle(primul_tok[1:]) if len(primul_tok) > 1 else ""
-    if not handle_tinta:
-        return []
-    agent = get_agent(c, sid, handle_tinta)
-    if not agent:
-        return []  # mențiunea rămâne doar mesaj în canal (poate fi participant CLI)
-    if de != "owner":
-        verifica_control(c, sid, de, handle_tinta)
-    curat = " ".join(part for part in text.split() if not part.startswith("@")).strip()
-    if not curat:
-        curat = text
-    prompt_agent(c, sid, de, handle_tinta, text=curat)
-    return [handle_tinta]
+_MENTIUNE_RE = re.compile(r"(?<![\w@.\-])@([A-Za-z0-9_.\-]{1,40})")
 
+
+def mentiuni(text, handle_uri=None):
+    """Adresările `@handle` din text, oriunde ar fi și cu punctuație naturală
+    (`@handle,` / `@handle:`). Cu `handle_uri`, doar mențiunile care sunt
+    participanți reali contează — `@media`, `@decorator` și alte tokenuri
+    tehnice rămân text, nu adresare, și nu se șterg niciodată din mesaj."""
+    gasite = []
+    for m in _MENTIUNE_RE.finditer(text or ""):
+        h = m.group(1).rstrip(".-")
+        if h and h not in gasite:
+            gasite.append(h)
+    if handle_uri is not None:
+        cunoscute = set(handle_uri)
+        gasite = [h for h in gasite if h in cunoscute]
+    return gasite
+
+
+def adresare_mesaj(c, sid, mesaj, handle):
+    """Cum e adresat un mesaj față de un agent: 'tie' (menționat sau
+    destinatar explicit), 'echipa' (către toți, fără mențiuni) sau
+    'altcuiva' (menționați/destinatar alții). Adresarea e informație pentru
+    agent, nu trigger: trezirea vine din canalul de așteptare, la orice mesaj."""
+    participanti = [r["handle"] for r in c.execute(
+        "SELECT handle FROM participants WHERE session=? AND status!='eliminat'", (sid,))]
+    mentionati = mentiuni(mesaj.get("text") or "", participanti)
+    catre = mesaj.get("catre") or core.CATRE_TOȚI
+    if handle in mentionati or catre == handle:
+        return "tie"
+    if catre == core.CATRE_TOȚI and not mentionati:
+        return "echipa"
+    return "altcuiva"
+
+
+def post_in_canal(c, sid, de, text, catre="toți", tip="info", raspuns_la=None,
+                  idempotency_key=None):
+    """Drumul unic de postare în chatul comun — UI (API v1), MCP, legacy
+    `/api/post` (extensia) și CLI trec toți pe aici: aceleași gărzi
+    (decizie doar owner, garda de fază, acordul scump), aceeași idempotență,
+    aceleași livrări către agenții ACP. Nu există eroare după mesaj comis:
+    livrarea e stare în răspuns (`livrari`), nu excepție."""
+    ensure_schema(c)
+    de = gandire._actor(c, sid, de)
+    tip = core.norm_tip(tip or "info")
+    gandire.guard_post(c, sid, de, tip=tip)
+    avertisment = gandire.phase_guard(c, sid, de, text or "", tip=tip)
+    if gandire.active_brainstorm(c, sid):
+        gandire.agreement_guard(text or "")
+    r = core.post(c, sid, de, text, catre or core.CATRE_TOȚI, tip, raspuns_la,
+                  idempotency_key=idempotency_key)
+    if avertisment:
+        r["avertisment"] = avertisment
+    # compatibilitate pentru clienții vechi care citeau rulat_catre: acum e
+    # lista agenților cu livrare în așteptare (supervizor viu), nu doar cel menționat
+    r["rulat_catre"] = [l["handle"] for l in r.get("livrari", [])
+                        if l["status"] == "in_asteptare"]
+    return r
+
+
+def rutare_mentiuni(c, sid, de, text):
+    """Compatibilitate: vechea rutare prin mențiune nu mai există ca trigger.
+    `@handle` e adresare; trezirea o face supervizorul din livrările create la
+    postare. Funcția rămâne pentru apelanții vechi și întoarce agenții ACP
+    menționați (adresați), fără să trimită prompturi pe altă cale."""
+    participanti = [r["handle"] for r in c.execute(
+        "SELECT handle FROM participants WHERE session=? AND status!='eliminat'", (sid,))]
+    return [h for h in mentiuni(text, participanti) if get_agent(c, sid, h)]
 
 def prompt_agent(c, sid, de, handle, text=None, continut=None, asteapta=0):
     """Prompt text simplu sau blocuri de conținut ACP (validate contra capabilităților
@@ -1953,7 +2034,8 @@ def decide_permission(c, sid, de, perm_id, allow):
         core.bump(c)
     try:
         core.post(c, sid, "owner", f"{'✅' if allow else '⛔'} Permisiune ACP #{perm_id} {status} "
-                                   f"pentru `{handle}`: {redacteaza(titlu or '')}", tip="info")
+                                   f"pentru `{handle}`: {redacteaza(titlu or '')}", tip="info",
+                  sistem=True)
     except core.CanalError:
         pass  # decizia e comisă (A2)
     return {"id": perm_id, "status": status, "handle": handle}
@@ -2329,7 +2411,7 @@ def transfer_agent(c, sid, de, de_la, la, preset=None, comanda=None, model=None,
         core.post(c, sid, de,
               f"🔀 Transfer de context: `{de_la}` → `{la}` ({mod_transfer}). "
               "Noul agent pornește de la starea canalului (tablou, rezervări, mesaje recente).",
-              tip="info")
+              tip="info", sistem=True)
     except core.CanalError:
         pass  # transferul e făcut (A2)
     return {"de_la": de_la, "la": la, "mod_transfer": mod_transfer, "rezultat": rezultat}
@@ -2438,12 +2520,14 @@ class Supervisor:
                 pass
 
     # — ieșiri spre canal —
-    def _post(self, text, tip="info"):
+    def _post(self, text, tip="info", sistem=True):
         # postările supervizorului în canal (titluri de unelte, cereri către
-        # owner, răspunsul agentului, notice) se redactează central (val 2c):
-        # secretul din titlu/content nu ajunge în istoricul canalului
+        # owner, notice) se redactează central (val 2c) și sunt mesaje de
+        # sistem: nu trezesc ceilalți agenți ACP. Doar răspunsul final al
+        # agentului e mesaj de chat (sistem=False) și trezește echipa.
         try:
-            core.post(self.db(), self.sid, self.handle, redacteaza(text), tip=tip)
+            core.post(self.db(), self.sid, self.handle, redacteaza(text), tip=tip,
+                      sistem=sistem)
         except Exception:  # noqa: BLE001 — canalul nu are voie să omoare supervizorul
             pass
 
@@ -2827,8 +2911,14 @@ class Supervisor:
             _event(self.db(), self.sid, self.handle, "gandire", ganduri[:2000],
                    date={"lungime": len(ganduri)})
         _event(self.db(), self.sid, self.handle, "prompt_gata", f"{eticheta}: stopReason={stop}")
-        if raspuns:
-            self._post(raspuns[:3500] + ("…" if len(raspuns) > 3500 else ""))
+        if raspuns == TACERE:
+            # tăcere reală: agentul neadresat fără nimic material nu postează
+            # «tac» în chat — rămâne doar evenimentul intern
+            _event(self.db(), self.sid, self.handle, "tacere",
+                   f"{eticheta}: agentul a ales tăcerea (neadresat / nimic material)")
+        elif raspuns:
+            self._post(raspuns[:3500] + ("…" if len(raspuns) > 3500 else ""),
+                       sistem=False)
         return stop
 
     # — comenzi din coadă —
@@ -2864,6 +2954,86 @@ class Supervisor:
              json.dumps(rezultat or {}, ensure_ascii=False)[:20000], eroare[:1000],
              core.now(), row["id"]))
         core.bump(self.db())
+
+    # — canalul de așteptare: livrările de mesaje noi —
+    def _livrari_in_asteptare(self, limita=50):
+        return self.db().execute(
+            "SELECT d.message_n, m.de, m.catre, m.tip, m.raspuns_la, m.text "
+            "FROM message_deliveries d JOIN messages m "
+            "ON m.session=d.session AND m.n=d.message_n "
+            "WHERE d.session=? AND d.handle=? AND d.status IN ('in_asteptare','agent_oprit') "
+            "ORDER BY d.message_n LIMIT ?", (self.sid, self.handle, limita)).fetchall()
+
+    def _prompt_livrari(self, randuri):
+        """Promptul de trezire: mesajele noi, cu adresarea spusă explicit.
+        `@handle` e adresare, nu trigger — agentul primește tot ce s-a scris,
+        dar regula de tăcere îl ține din a răspunde la tot."""
+        c = self.db()
+        linii = ["Mesaje noi în chatul comun al canalului (canalul de așteptare te-a trezit; "
+                 "nu e un prompt separat, e conversația echipei):"]
+        adresat_mie = False
+        for r in randuri:
+            mesaj = {"de": r["de"], "catre": r["catre"], "tip": r["tip"], "text": r["text"]}
+            adr = adresare_mesaj(c, self.sid, mesaj, self.handle)
+            adresat_mie = adresat_mie or adr in ("tie", "echipa")
+            eticheta = {"tie": "adresat ție", "echipa": "adresat echipei",
+                        "altcuiva": "adresat altcuiva"}[adr]
+            rl = f" ↪#{r['raspuns_la']}" if r["raspuns_la"] else ""
+            linii.append(f"\n#{r['message_n']} {r['de']} → {r['catre']} ({r['tip']}){rl} "
+                         f"[{eticheta}]:\n{redacteaza(r['text'])}")
+        linii.append(
+            "\nRegula de tăcere: dacă niciun mesaj nu ți-e adresat ție sau echipei și nu ai "
+            "nimic material de adăugat, răspunde exact cu " + TACERE + " și nimic altceva — "
+            "tăcerea nu se postează în chat. Dacă răspunzi, răspunsul tău final se postează "
+            "automat în canal; nu-l duplica prin canal_post. Confirmările simple merg prin ack, "
+            "nu ca mesaj.")
+        return "\n".join(linii), adresat_mie
+
+    def _livreaza_mesaje(self):
+        """Un lot de mesaje noi → un prompt. Rafalele se grupează scurt
+        (CANAL_ACP_GRUPARE_SEC, implicit 1.5s), ca în canalul de așteptare
+        al agenților CLI. Întoarce câte mesaje a livrat."""
+        randuri = self._livrari_in_asteptare()
+        if not randuri:
+            return 0
+        grupare = getattr(self, "_grupare_sec", None)
+        if grupare is None:
+            try:
+                grupare = float(os.environ.get("CANAL_ACP_GRUPARE_SEC", "1.5"))
+            except ValueError:
+                grupare = 1.5
+            self._grupare_sec = grupare
+        if grupare > 0:
+            time.sleep(grupare)
+            randuri = self._livrari_in_asteptare()
+        numere = [r["message_n"] for r in randuri]
+        semne = ",".join("?" * len(numere))
+        cur = self.db().execute(
+            f"UPDATE message_deliveries SET status='in_lucru', actualizat=? "
+            f"WHERE session=? AND handle=? AND message_n IN ({semne}) "
+            "AND status IN ('in_asteptare','agent_oprit')",
+            (core.now(), self.sid, self.handle, *numere))
+        if cur.rowcount == 0:
+            return 0
+        core.bump(self.db())
+        prompt, _adresat = self._prompt_livrari(randuri)
+        try:
+            self._ruleaza_prompt([{"type": "text", "text": prompt}], eticheta="mesaje noi")
+        except Exception as e:  # noqa: BLE001 — livrarea eșuată se vede ca stare, nu dispare
+            self.db().execute(
+                f"UPDATE message_deliveries SET status='esuat', detalii=?, actualizat=? "
+                f"WHERE session=? AND handle=? AND message_n IN ({semne}) AND status='in_lucru'",
+                (str(e)[:500], core.now(), self.sid, self.handle, *numere))
+            core.bump(self.db())
+            _event(self.db(), self.sid, self.handle, "livrare_esuata",
+                   f"{len(numere)} mesaje: {e}")
+            return len(numere)
+        self.db().execute(
+            f"UPDATE message_deliveries SET status='livrat', detalii='', actualizat=? "
+            f"WHERE session=? AND handle=? AND message_n IN ({semne}) AND status='in_lucru'",
+            (core.now(), self.sid, self.handle, *numere))
+        core.bump(self.db())
+        return len(numere)
 
     def _executa_comanda(self, row):
         """Execută o comandă revendicată; întoarce rezultatul (dict) sau ridică."""
@@ -3136,6 +3306,12 @@ class Supervisor:
                 return 0
             self._dupa_schimbare_sesiune(acp_sid)
             self._aplica_config_dorita()
+            # livrări rămase «în lucru» dintr-o generație moartă a supervizorului:
+            # revin în așteptare, mesajele nu se pierd
+            self.db().execute(
+                "UPDATE message_deliveries SET status='in_asteptare', actualizat=? "
+                "WHERE session=? AND handle=? AND status='in_lucru'",
+                (core.now(), self.sid, self.handle))
             # primul prompt: invitația (handle, rol, sarcină, reguli)
             import canal_invitatie as inv
             invitatie = inv.build_typed(self.db(), self.sid, self.handle,
@@ -3149,8 +3325,11 @@ class Supervisor:
                         "îți dă acordul în chat — așteaptă decizia lui.")
             invitatie += (f"\nEști pornit prin ACP de canal. Handle-ul tău e `{self.handle}` — la uneltele "
                           "MCP ale canalului dă-l explicit ca `handle`. Vorbești în chatul canalului; "
-                          + lege + " Confirmă scurt că ești în "
-                          "canal și ce ai înțeles din sarcină, apoi lucrează.")
+                          + lege + " Chatul e comun: canalul de așteptare te trezește la orice "
+                          "mesaj nou, `@handle` e doar adresare. Regula de tăcere: dacă mesajul "
+                          "nu ți-e adresat ție sau echipei și nu ai nimic material de adăugat, "
+                          f"răspunde exact cu {TACERE} — tăcerea nu se postează. "
+                          "Confirmă scurt că ești în canal și ce ai înțeles din sarcină, apoi lucrează.")
             self._ruleaza_prompt([{"type": "text", "text": invitatie}], eticheta="invitație")
             while not self._stop.is_set():
                 if not self._inca_valid():
@@ -3172,6 +3351,12 @@ class Supervisor:
                         self._incheie_comanda(r, eroare=str(e))
                         _event(self.db(), self.sid, self.handle, "eroare",
                                f"comanda {r['actiune']}: {e}")
+                if not self._stop.is_set():
+                    try:
+                        self._livreaza_mesaje()
+                    except Exception as e:  # noqa: BLE001 — livrarea nu omoară supervizorul
+                        _event(self.db(), self.sid, self.handle, "eroare",
+                               f"livrare mesaje: {e}")
                 time.sleep(0.5)
             # oprire curată: session/close dacă e anunțat, apoi procesul
             if self.client.session_id and self.client.supports("sessionCapabilities.close"):

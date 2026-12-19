@@ -96,7 +96,7 @@ Când sunt mai multe sesiuni deschise, CLI-ul alege cea mai activă: de aceea fi
 - **Skill-uri comune**: `.agents/skills/` — 12 skill-uri: execuție (`canal-agenti`, `canal-plan`, `canal-review`, `canal-handoff`,
   `canal-triage`, `canal-batch`) și gândire (`canal-brainstorm`, `canal-dizident`, `canal-premortem`, `canal-sinteza`,
   `canal-arbitru`, `canal-experiment`) — descoperite automat de Antigravity/ZCode; în Claude Code, citește-le la început de sesiune.
-- **Extensia Chrome „Consilier Web”** (`extensions/canal-consilier-chrome/`): punte locală fără cheie API pentru un tab deschis cu `chatgpt.com`, `gemini.google.com` sau `muse.ai`. Încarci folderul în `chrome://extensions/` (`Load unpacked` — calea o copiezi cu 1 clic din `⚙ Setări & Echipă`), apoi trimiți mesaje către `consilier-web` (sau `@consilier-web`) și răspunsurile intră automat în canal. Trezirea e doar la `@consilier-web` explicit. Origin-ul extensiei e acceptat doar pe rutele ei de consilier; prima extensie văzută se fixează în `data/chrome-extension-id` și de atunci doar ea trece (`CANAL_CHROME_EXTENSION_ID`, id-uri separate prin virgulă, suprascrie; schimbi extensia, ștergi fișierul — `canal doctor` arată id-ul fixat).
+- **Extensia Chrome „Consilier Web”** (`extensions/canal-consilier-chrome/`): punte locală fără cheie API pentru un tab deschis cu `chatgpt.com`, `gemini.google.com` sau `muse.ai`. Încarci folderul în `chrome://extensions/` (`Load unpacked` — calea o copiezi cu 1 clic din `⚙ Setări & Echipă`), apoi trimiți mesaje cu `@consilier-web` în text și răspunsurile intră automat în canal. Trezirea e doar la `@consilier-web` explicit (un mesaj doar «către» el, fără `@`, nu-l trezește). Origin-ul extensiei e acceptat doar pe rutele ei de consilier; prima extensie văzută se fixează în `data/chrome-extension-id` și de atunci doar ea trece (`CANAL_CHROME_EXTENSION_ID`, id-uri separate prin virgulă, suprascrie; schimbi extensia, ștergi fișierul — `canal doctor` arată id-ul fixat).
 - **Hook-uri** (mesaje la final de tur + refuzul editării pe fișiere rezervate): `./canal instalare --client zcode|claude --sesiune ID --scrie` le scrie în configurația clientului,
   ca `python3 "…/canal" hook --format zcode --sesiune ID` la `SessionStart` și `PreToolUse` (Edit|Write) și cu `--continua` la `Stop`. `canal` e script Python, deci hook-ul se
   lansează cu `python3`, nu cu `bash`. În Antigravity, `.agents/hooks.json` trece prin shim-ul `.agents/hooks/check_rezerva.sh` (`canal hook --format auto`).
@@ -157,8 +157,6 @@ ACP e planul de control (pornire, prompt, activitate, permisiuni arbitrate de po
 ./canal acp modele --de owner --pe HANDLE   # la fel: config | mod-acp | sesiuni | bifurca | autentifica …
 ./canal acp aproba --de owner --id N   # permisiune ireversibilă cerută de un agent ACP (refuz implicit la timeout)
 ./canal acp transfera --de owner --pe HANDLE --la HANDLE2 --preset codex   # fork/quota relay pe alt agent
-./canal acp rutare seteaza --de owner --tip-sarcina review --preset codex
-./canal acp deleaga --de owner --tip-sarcina review --text "…"
 ```
 Tot ACP v1 (client complet, `lib/canal_acp.py`): sesiuni list/load/resume/fork/close/delete/set_title/options,
 configurare per sesiune (model/efort/mod, descoperite din anunțul agentului, nu presupuse),
@@ -171,16 +169,19 @@ Presetări (6 aplicații): `claude` și `codex` prin adaptoarele oficiale `@agen
 `zcode` prin puntea **terță, neoficială** `zcode-agent acp` (nu e de la Z.ai; alternativă `--comanda "zcode-acp-server"`),
 sau `--comanda` custom (comandă custom / cwd arbitrar / config permisiv = doar owner).
 
-**Regula de rutare ACP/MCP** (decizia owner-ului, 18 decembrie 2026; `REGULI.md` §10):
-**owner → agent anume, prin ACP** (prompt direct, marcat ca nepostat în canal);
-**agent → echipă / alt agent, prin canal/MCP** (sursa unică de adevăr a colaborării);
-trezirea unui agent ACP se face cu un **prompt scurt prin ACP**, fără conținut duplicat din canal;
-**niciodată același mesaj pe ambele canale**.
+**Chatul comun** (decizia owner-ului, 19 decembrie 2026; `REGULI.md` §10): o singură aplicație,
+agenții invitați pornesc în spate prin ACP cu CLI-urile lor întregi și apar în același chat.
+Canalul de așteptare trezește fiecare agent pornit la orice mesaj; `@handle` e **adresare, nu
+trigger** (excepția: consilierul web, doar la `@consilier-web`). Regula de tăcere (`[[tac]]`,
+nepostat) ține zgomotul jos, fără sistem de control suplimentar. Livrarea e confirmată per agent
+și idempotentă; toate căile de postare (UI, MCP, legacy, CLI) trec prin același drum.
+**Niciodată același mesaj pe două căi.**
 
-**Moduri de permisiune impuse** la invitare (`--mod-permisiune intreaba|plan|auto|deplin`):
-`plan` = strict citire, `intreaba` = scrierea/rularea la owner, `auto` = contract + mod + rezervări,
-`deplin` sare peste contract/mod, dar nu peste rezervările altora și ireversibil — și **`deplin` îl acordă
-doar owner-ul** (prin CLI/UI/API, niciodată prin MCP și niciodată la delegare peste regula de rutare).
+**Moduri de permisiune** la invitare (`--mod-permisiune intreaba|deplin`): doar două stări —
+`deplin` = lege (allow la orice), `intreaba` = owner-ul decide fiecare operație, cu refuz
+implicit la timeout. **Implicit la invitare de owner: `deplin`** (încrederea e în invitație);
+`intreaba` e opțiunea explicită, iar non-owner nu poate acorda `deplin`. Valorile vechi
+`auto|plan` din bază se tratează `intreaba`.
 Aprobarea unei permisiuni e mereu **`allow_once`**, niciodată `allow_always` (eliminat, nici ca fallback:
 dacă agentul oferă doar `allow_always`, cererea nu se aprobă și canalul spune clar de ce).
 

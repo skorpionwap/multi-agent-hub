@@ -10,7 +10,7 @@ import { rel } from "../lib/md";
 /* 🤖 Agenți ACP — anatomia din prototipul aprobat: „Instanțe în sesiune” ca .prow,
    „Aplicații ACP descoperite” ca .acard pe presetări. Sondează, invitat din presetare,
    autentificare, configurare, sesiuni ACP și oprire rămân exact ca înainte.
-   Chatul e unic acum: @mention din canal rutază promptul — secțiunile „Prompt direct
+   Chat comun: canalul de așteptare trezește agenții la orice mesaj, @handle e adresare — secțiunile „Prompt direct
    ACP” și „Rutare / delegare” sunt eliminate (concept scoase din backend prin decizie owner). */
 
 const fmtTok = (n: number) => n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M`

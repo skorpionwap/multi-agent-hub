@@ -554,9 +554,10 @@ export class HttpApi implements CanalApi {
   async saveRules(s: string, text: string): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/reguli`, { de: "owner", text });
   }
-  async postMessage(s: string, text: string, type: string, to: string, replyTo?: number, from = "owner"): Promise<void> {
+  async postMessage(s: string, text: string, type: string, to: string, replyTo?: number, from = "owner", idempotencyKey?: string): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/mesaje`,
-      { de: from, text, tip: type, catre: to, raspuns_la: replyTo ?? null });
+      { de: from, text, tip: type, catre: to, raspuns_la: replyTo ?? null,
+        idempotency_key: idempotencyKey || null });
   }
   async ack(s: string, messageN: number, note?: string, from = "owner"): Promise<void> {
     await postJson(`/api/v1/sesiuni/${enc(s)}/mesaje/${messageN}/ack`, { de: from, nota: note ?? "" });
@@ -583,7 +584,7 @@ export class HttpApi implements CanalApi {
       de: "owner", pe: req.handle, preset: req.preset,
       rol: req.role, cwd: req.cwd || null,
       sarcina: req.task, model: req.model || null,
-      mod_permisiune: req.permissionMode ?? "intreaba",
+      mod_permisiune: req.permissionMode ?? "deplin",
     });
   }
   /** „Conectare” = sondare explicită (initialize, fără prompt, fără consum de model). */

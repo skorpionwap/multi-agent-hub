@@ -204,7 +204,7 @@ def request_approval(c, sid, requester, action_kind, scope, reason="", options=N
         core.post(
         c, sid, requester,
         f"🔐 Cerere acord explicit **#{aid}** (`{ak}`) pe `{scope}`" + (f": {reason_txt.splitlines()[0]}" if (reason_txt and not reason_txt.startswith('Opțiuni:')) else "") + opt_lines,
-        catre="owner", tip="întrebare"
+        catre="owner", tip="întrebare", sistem=True
         )
     except core.CanalError:
         pass  # cererea e înregistrată; anunțul eșuat nu o raportează ca eșec (A2)
@@ -236,7 +236,7 @@ def decide_approval(c, sid, approval_id, author="owner", approve=True, note=""):
             c, sid, "owner",
             f"{'✅ Acord APROBAT' if approve else '⛔ Acord REFUZAT'} **#{row['id']}** (`{row['action_kind']}` pe `{row['scope']}`)"
             + (f" — {note_clean}" if note_clean else ""),
-            catre=row["requester"], tip="decizie"
+            catre=row["requester"], tip="decizie", sistem=True
         )
     except core.CanalError:
         pass  # decizia e comisă; solicitantul eliminat între timp nu o anulează (A2)

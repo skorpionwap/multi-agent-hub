@@ -158,15 +158,24 @@ export const Chat = React.forwardRef<ChatHandle, {
 
   const detectedDocs = (text: string) => snap.docs.filter((d) => text && text.includes(d.name)).slice(0, 2);
 
+  // cheia de idempotență a încercării curente: retry-ul după o eroare de
+  // rețea retrimite cu aceeași cheie și nu dublează mesajul
+  const sendKeyRef = React.useRef<string>("");
   const send = async () => {
     let t = text.trim();
     if (!t || sending) return;
-    if (/consilier/i.test(to) && !new RegExp(`@${to.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "i").test(t)) {
+    // destinatarul ales e adresare vizibilă pentru oricine, nu doar consilier:
+    // `@handle` e adresare, trezirea vine din canalul de așteptare
+    if (to !== "toți" && !new RegExp(`@${to.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "i").test(t)) {
       t = `@${to} ` + t;
+    }
+    if (!sendKeyRef.current) {
+      sendKeyRef.current = (globalThis.crypto?.randomUUID?.() || `ui-${Date.now()}-${Math.random()}`);
     }
     setSending(true);
     try {
-      await ctx.api.postMessage(sid, t, type, to, replyToN ?? undefined, from);
+      await ctx.api.postMessage(sid, t, type, to, replyToN ?? undefined, from, sendKeyRef.current);
+      sendKeyRef.current = "";
       setText(""); localStorage.removeItem(keyS(sid, "draft"));
       setReplyToN(null); setAway(false);
       if (taRef.current) taRef.current.style.height = "auto";
@@ -374,7 +383,23 @@ export const Chat = React.forwardRef<ChatHandle, {
             }}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} />
           <div className="crow3">
-            <button className="ibtn" title="Menționează un agent" aria-label="Menționează un agent"><Icon name="at" /></button>
+            <button className="ibtn" title="Menționează un agent" aria-label="Menționează un agent"
+              onClick={() => {
+                const tinta = to !== "toți" ? to
+                  : snap.participants.find((p) => p.handle !== from && p.status !== "eliminat")?.handle;
+                if (!tinta) { ctx.toast("Niciun participant de menționat."); return; }
+                const mention = `@${tinta} `;
+                const ta = taRef.current;
+                const start = ta?.selectionStart ?? text.length;
+                const next = text.slice(0, start) + mention + text.slice(ta?.selectionEnd ?? start);
+                setText(next);
+                localStorage.setItem(keyS(sid, "draft"), next);
+                requestAnimationFrame(() => {
+                  ta?.focus();
+                  const pos = start + mention.length;
+                  ta?.setSelectionRange(pos, pos);
+                });
+              }}><Icon name="at" /></button>
             <button className="ibtn" title="Încarcă document .md / .txt" aria-label="Atașează un document"
               onClick={() => fileRef.current?.click()}>
               <Icon name="plus" /><span className="sr-legacy">📎 Doc</span>

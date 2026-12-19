@@ -259,7 +259,7 @@ export interface CanalApi {
   deleteSession(sessionId: string): Promise<void>;
   updateSession(sessionId: string, patch: { goal?: string; phase?: string; projectDir?: string; closed?: boolean; playbook?: string }): Promise<void>;
   saveRules(sessionId: string, text: string): Promise<void>;
-  postMessage(sessionId: string, text: string, type: string, to: string, replyTo?: number, from?: string): Promise<void>;
+  postMessage(sessionId: string, text: string, type: string, to: string, replyTo?: number, from?: string, idempotencyKey?: string): Promise<void>;
   ack(sessionId: string, messageN: number, note?: string, from?: string): Promise<void>;
   promoteMemory(sessionId: string, messageN: number): Promise<void>;
   nudge(sessionId: string, handle: string): Promise<void>;

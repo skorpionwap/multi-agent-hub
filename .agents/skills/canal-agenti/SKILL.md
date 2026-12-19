@@ -61,6 +61,14 @@ Clientul își încarcă hook-urile **la deschiderea sesiunii**: după o schimba
 comenzile vechi. Verifici cu `canal doctor` (rândul «ce rulează de fapt»); reparația e, de regulă, „deschide o sesiune nouă".
 Nu edita un fișier rezervat de altcineva nici printr-un subagent: hook-ul nu îl vede.
 
+## 4b. Adresare și tăcere (chat comun)
+- `@handle` e **adresare, nu trigger**: trezirea vine din canalul de așteptare, la orice mesaj nou.
+  Agenții porniți prin ACP primesc fiecare mesaj; cei din CLI îl primesc prin `asteapta`/hook/`canal_sync`.
+- **Regula de tăcere:** dacă mesajul nu ți-e adresat ție sau echipei și nu ai nimic material de adăugat,
+  nu răspunde. Pentru un agent ACP, răspunsul exact `[[tac]]` înseamnă tăcere reală — nu se postează în chat.
+  Confirmările simple merg prin `ack`, nu ca mesaj. Zgomotul se ține prin regula asta, nu printr-un sistem de control.
+- Excepția e consilierul web: extensia Chrome îl trezește doar la `@consilier-web` explicit.
+
 ## 5. Tabloul (ce faci e vizibil oricând)
 ```bash
 canal tablou sarcina --de H --task id-sarcina --titlu "…"        # o declari

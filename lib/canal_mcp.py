@@ -101,7 +101,8 @@ TOOLS = [
                                                      "text": _str("textul mesajului"),
                                                      "catre": _str("destinatarul (handle) sau «toți»; implicit toți"),
                                                      "tip": {"type": "string", "enum": list(core.TIPURI), "description": "implicit info"},
-                                                     "raspuns_la": _num("numărul mesajului la care răspunzi (#n)")},
+                                                     "raspuns_la": _num("numărul mesajului la care răspunzi (#n)"),
+                                                     "idempotency_key": _str("cheie de idempotență: retrimiterea cu aceeași cheie nu dublează mesajul")},
                      "required": ["text"], "additionalProperties": False}},
     {"name": "canal_board",
      "description": "Tabloul de sarcini: acțiuni sarcina | stare | nota | predare | recenzie | ack | lista. "
@@ -243,8 +244,8 @@ TOOLS = [
                                                      "titlu": _str("titlul (la deschide)"),
                                                      "nivel": {"type": "string",
                                                                "enum": list(gandire.NIVELURI_BRAINSTORM),
-                                                               "description": "minimal = runda oarbă + cartografiere + "
-                                                                              "elemente la cerere; complet = toate fazele"},
+                                                               "description": "minimal = runda oarbă sigilată + cartografiere + "
+                                                                              "contraargument obligatoriu; complet = toate fazele"},
                                                      "problema": _str("încadrarea problemei"),
                                                      "constrangeri": _str("constrângerile rundei"),
                                                      "criterii": _str("criteriile de alegere"),
@@ -470,16 +471,14 @@ def tool_post(c, a):
     me = _handle(c, a, sid)
     rl = a.get("raspuns_la")
     text = a.get("text") if a.get("handle") else ident.semneaza(ident.client_id(), me, a.get("text"), sid)
-    gandire.guard_post(c, sid, me, tip=a.get("tip") or "info")  # contractul leagă postarea
-    avertisment = gandire.phase_guard(c, sid, me, text, tip=a.get("tip") or "info")
-    if gandire.active_brainstorm(c, sid):
-        gandire.agreement_guard(text)
-    r = core.post(c, sid, me, text, a.get("catre") or core.CATRE_TOȚI,
-                  a.get("tip") or "info", _numar(rl, "raspuns_la") if rl not in (None, "") else None)
-    out = {"ok": True, "sesiune": sid, "de": me, **r}
-    if avertisment:
-        out["avertisment"] = avertisment
-    return out
+    # același drum ca UI/CLI/extensie: gărzi + idempotență + livrări ACP.
+    # Semnătura subagentului (ident.semneaza, mai sus) se păstrează.
+    import canal_acp as acp
+    r = acp.post_in_canal(c, sid, me, text, catre=a.get("catre") or core.CATRE_TOȚI,
+                          tip=a.get("tip") or "info",
+                          raspuns_la=_numar(rl, "raspuns_la") if rl not in (None, "") else None,
+                          idempotency_key=a.get("idempotency_key") or a.get("cheie_idempotenta"))
+    return {"ok": True, "sesiune": sid, "de": me, **r}
 
 
 def tool_board(c, a):

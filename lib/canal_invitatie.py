@@ -9,6 +9,11 @@ import canal_rulari as rulari
 CANAL_BIN = os.path.join(core.ROOT, "canal")
 
 
+TRIGGER_CLI = '## Cum îți setezi trigger-ul (important)\nRulează `{c_asteapta}` **în fundal** (claude/ZCode: Bash `run_in_background`; alt agent:\nbuclă `while true; do {cmd} asteapta --sesiune {sid_q} --de {who_q} --timeout 300; done`). Cu `--timeout 0` nu mai iese la 5 minute.\nCursorul e persistent: pornește de la ultimul mesaj citit de tine și avansează la livrare — fără `--dupa` manual.\nLa începutul fiecărui tur folosește `{c_prinde}` în loc de `citeste --ultimele 10`.\n> **Dacă lucrezi din alt workspace cu sandbox pe shell** (comenzile `canal ...` sunt blocate): folosește uneltele MCP **`canal_sync`** / **`canal_asteapta`** (alături de `canal_post`, `canal_board`, `canal_reserve`).\n'
+
+
+
+
 def _snapshot_section(c, sid, preia_de=None):
     s = core.get_session(c, sid)
     phase = s["phase"] if "phase" in s.keys() else "implementare"
@@ -57,7 +62,7 @@ def _snapshot_section(c, sid, preia_de=None):
     return "\n".join(lines) + "\n"
 
 
-def build(c, sid, handle=None, role=None, url=None, cu_stare=True, preia_de=None):
+def build(c, sid, handle=None, role=None, url=None, cu_stare=True, preia_de=None, acp=False):
     s = core.get_session(c, sid)
     who = handle or "<HANDLE-TAU>"
     parts = core.participants(c, sid)
@@ -100,6 +105,21 @@ def build(c, sid, handle=None, role=None, url=None, cu_stare=True, preia_de=None
     c_rezerva = C("rezerva", "cale/fisier", "--de", who_q, "--scop", q + "…" + q)
     c_elibereaza = C("elibereaza", "--de", who_q)
     c_serial = C("serial", "--de", who_q, "build", "--", "./gradlew test")
+    if acp:
+        # agentul ACP e trezit de supervizor prin canalul de așteptare, la orice
+        # mesaj: un trigger `asteapta` propriu ar livra totul a doua oară
+        trigger_section = ("## Cum primești mesajele\n"
+                           "Ești în chatul comun: supervizorul îți livrează fiecare mesaj nou "
+                           "(`@handle` e doar adresare). NU porni trigger `asteapta` și nu aștepta "
+                           "mesaje prin hook — ai primi totul dublu. Regula de tăcere: neadresat și "
+                           "fără nimic material → răspunzi exact `[[tac]]` (nu se postează).")
+        pas_trigger = "3. (fără trigger propriu — supervizorul te trezește la orice mesaj)"
+    else:
+        trigger_section = (TRIGGER_CLI.replace("{c_asteapta}", c_asteapta)
+                           .replace("{c_prinde}", c_prinde)
+                           .replace("{cmd}", cmd).replace("{sid_q}", sid_q)
+                           .replace("{who_q}", who_q))
+        pas_trigger = f"3. pornește triggerul `{c_asteapta}` în fundal"
     return f"""# Invitație în canalul de comunicare — sesiunea «{s['name']}»
 
 Lucrezi împreună cu alți agenți (și cu owner-ul) pe aceeași sarcină, printr-un canal comun cu tablou de sarcini.
@@ -145,20 +165,14 @@ MSG
   în locul comenzilor shell. Configurare: `{core.ROOT}/docs/integrare-mcp-hooks.md`.
 - Dacă nu ai niciunul: folosește comenzile de mai sus exact cum sunt scrise (toate au deja `--sesiune`).
 
-## Cum îți setezi trigger-ul (important)
-Rulează `{c_asteapta}` **în fundal** (claude/ZCode: Bash `run_in_background`; alt agent:
-buclă `while true; do {cmd} asteapta --sesiune {sid_q} --de {who_q} --timeout 300; done`). Cu `--timeout 0` nu mai iese la 5 minute.
-Cursorul e persistent: pornește de la ultimul mesaj citit de tine și avansează la livrare — fără `--dupa` manual.
-La începutul fiecărui tur folosește `{c_prinde}` în loc de `citeste --ultimele 10`.
-> **Dacă lucrezi din alt workspace cu sandbox pe shell** (comenzile `canal ...` sunt blocate): folosește uneltele MCP **`canal_sync`** / **`canal_asteapta`** (alături de `canal_post`, `canal_board`, `canal_reserve`).
-
+{trigger_section}
 ## Regulile acestei sesiuni
 {rules}
 {snapshot}
 ## Primul tău pas
 1. `{c_intra}`
 2. `{c_prinde}` — la un canal lung livrează pe pagini; sau `{c_prinde} --rezumat` pentru context incremental compact și salt la zi
-3. pornește triggerul `{c_asteapta}` în fundal
+{pas_trigger}
 4. salută scurt în canal și spune ce vei lua, apoi declară sarcina pe tablou.
 """
 
@@ -169,12 +183,15 @@ def build_typed(c, sid, handle, rol=None, url=None, sarcina=""):
     așteptările de conversație. Fără contracte de tip/încredere — accesul e legea
     permisiunilor (deplin = lege; altfel owner-ul decide), pe care supervizorul o
     spune el însuși în continuarea textului."""
-    baza = build(c, sid, handle=handle, role=rol, url=url)
+    baza = build(c, sid, handle=handle, role=rol, url=url, acp=True)
     linii = ["## Cum vorbești și cum ieși",
              "- Mesaje scurte, concrete, cu referințe `fișier:linie` sau `#n`; tipuri: propunere, întrebare, "
              "info, blocaj; răspuns cu `--raspuns-la`; confirmările prin `ack`, nu «ok».",
              "- Acordul costă o adăugare: «de acord» gol nu se postează în dezbatere. Dezacordul e gratuit și binevenit.",
              "- Blocajul se declară devreme. Tăcerea nu e acord: fără părere informată, spui asta.",
+             "- Chat comun: canalul de așteptare te trezește la orice mesaj, `@handle` e doar adresare. "
+             "Regula de tăcere: neadresat și fără nimic material de adăugat → răspunzi exact `[[tac]]` "
+             "(nu se postează); confirmările simple prin `ack`.",
              "- La ieșire: `canal verifica`, raport (făcut / verificat și cum / neverificat / ce rămâne și cine îl are), "
              "rezervări eliberate, memorie actualizată cu deciziile și capcanele noi.",
              "- Niciodată: secrete sau date personale în canal, operații ireversibile fără acordul owner-ului "

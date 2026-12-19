@@ -163,6 +163,7 @@ class Brainstorming(Baza):
     def test_contor_dezacord_si_pozitie_schimbata(self):
         bid = self.brainstorm_pana_la("generare")
         g.submit_proposal(self.c, bid, "A", "idee")
+        g.set_brainstorm_phase(self.c, bid, "owner", "cartografiere")
         g.change_position(self.c, bid, "B", "m-am razgandit dupa contraargument")
         contor = g.disagreement_counter(self.c, bid)
         self.assertEqual(contor["pozitii_schimbate"], 1)
@@ -230,10 +231,15 @@ class McpSiCli(Baza):
         mcp.tool_brainstorm(self.c, {"sesiune": self.sid, "handle": "A", "actiune": "propune", "text": "idee mcp"})
         stare = mcp.tool_brainstorm(self.c, {"sesiune": self.sid, "handle": "B", "actiune": "stare"})
         self.assertNotIn("idee mcp", json.dumps(stare["itemi"]))  # sigilat pentru B
-        # nivelele: minimal sare direct la decizie, complet e strict
+        # nivelele: minimal sare fazele opționale, dar nu runda oarbă/cartografierea
         r2 = mcp.tool_brainstorm(self.c, {"sesiune": self.sid, "handle": "A",
                                           "actiune": "deschide", "titlu": "MCP minimal", "nivel": "minimal"})
         mcp.tool_brainstorm(self.c, {"sesiune": self.sid, "handle": "A", "actiune": "faza", "la": "generare",
+                                     "id": r2["id"]})
+        with self.assertRaises(core.CanalError):
+            mcp.tool_brainstorm(self.c, {"sesiune": self.sid, "handle": "A", "actiune": "faza", "la": "decizie",
+                                         "id": r2["id"]})
+        mcp.tool_brainstorm(self.c, {"sesiune": self.sid, "handle": "A", "actiune": "faza", "la": "cartografiere",
                                      "id": r2["id"]})
         mcp.tool_brainstorm(self.c, {"sesiune": self.sid, "handle": "A", "actiune": "faza", "la": "decizie",
                                      "id": r2["id"]})

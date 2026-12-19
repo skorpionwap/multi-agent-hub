@@ -71,6 +71,20 @@ def _de_explicit(d):
     return de
 
 
+
+def handle_legacy_post(c, sid, d, origin=""):
+    """POST /api/post (UI web + extensia Chrome): același drum ca UI/MCP/CLI —
+    gărzi, idempotență, livrări. Extensia nu postează ca owner."""
+    if origin.startswith("chrome-extension://") and d.get("de") == "owner":
+        raise core.CanalError("extensia nu postează ca «owner» — folosește handle-ul consilierului")
+    rl = d.get("raspuns_la")
+    return acp.post_in_canal(
+        c, sid, d.get("de"), d.get("text"), catre=d.get("catre") or "toți",
+        tip=d.get("tip") or "info",
+        raspuns_la=int(rl) if isinstance(rl, (int, float)) and rl > 0 else None,
+        idempotency_key=d.get("idempotency_key") or d.get("cheie_idempotenta"))
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "CanalAgenti/1.0"
     port = 8766
@@ -457,12 +471,7 @@ class Handler(BaseHTTPRequestHandler):
                         core.post(c, sid, de_doc, f"📄 am atașat documentul `{name}`", tip="info")
                     r = {"ok": True, "name": name}
                 elif cale == "/api/post":
-                    if (self.headers.get("Origin") or "").startswith("chrome-extension://") \
-                            and d.get("de") == "owner":
-                        raise core.CanalError("extensia nu postează ca «owner» — folosește handle-ul consilierului")
-                    rl = d.get("raspuns_la")
-                    r = core.post(c, sid, d.get("de"), d.get("text"), d.get("catre") or "toți", d.get("tip") or "info",
-                                  int(rl) if isinstance(rl, (int, float)) and rl > 0 else None)
+                    r = handle_legacy_post(c, sid, d, origin=self.headers.get("Origin") or "")
                 elif cale == "/api/board":
                     tip = d.get("tip")
                     if tip == "sarcina":

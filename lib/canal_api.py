@@ -322,18 +322,15 @@ def handle(c, method, path, query, body, port=8766):
                                   last=_int(q.get("ultimele")))
     if rest == ["mesaje"] and method == "POST":
         de = _cere_de(d, "operația")
-        tip = core.norm_tip(d.get("tip") or "info")
-        gandire.guard_post(c, sid, de, tip=tip)
-        avertisment = gandire.phase_guard(c, sid, de, d.get("text") or "", tip=tip)
-        if gandire.active_brainstorm(c, sid):
-            gandire.agreement_guard(d.get("text") or "")
         rl = d.get("raspuns_la")
-        r = core.post(c, sid, de, d.get("text"), d.get("catre") or "toți", tip,
-                      int(rl) if isinstance(rl, (int, float)) and rl > 0 else None)
-        if avertisment:
-            r["avertisment"] = avertisment
-        r["rulat_catre"] = acp.rutare_mentiuni(c, sid, de, d.get("text") or "")
+        r = acp.post_in_canal(
+            c, sid, de, d.get("text"), catre=d.get("catre") or "toți",
+            tip=d.get("tip") or "info",
+            raspuns_la=int(rl) if isinstance(rl, (int, float)) and rl > 0 else None,
+            idempotency_key=d.get("idempotency_key") or d.get("cheie_idempotenta"))
         return 201, r
+    if len(rest) == 3 and rest[0] == "mesaje" and rest[2] == "livrari" and method == "GET":
+        return 200, {"n": _int(rest[1]), "livrari": core.livrari_mesaj(c, sid, _int(rest[1]))}
     if len(rest) == 3 and rest[0] == "mesaje" and rest[2] == "ack" and method == "POST":
         return 201, core.ack(c, sid, _cere_de(d, "operația"), _int(rest[1]), d.get("nota"))
     if rest == ["ack"] and method == "GET":

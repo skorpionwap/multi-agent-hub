@@ -504,8 +504,9 @@ class SupervizorComplet(Baza):
         acp.decide_permission(self.c, self.sid, "owner", perm["id"], allow=True)
 
     def test_terminal_gestionat_si_garzi(self):
-        # agent fără acces deplin: fiecare terminal îi cere acordul owner-ului
-        self.porneste()
+        # agent fără acces deplin (intreaba explicit; implicitul de invitare
+        # de owner e deplin): fiecare terminal îi cere acordul owner-ului
+        self.porneste(mod_permisiune="intreaba")
         self.asteapta_mesaj("răspuns: ")  # răspunsul agentului în chat (fără stări de proces)
         acp.prompt_agent(self.c, self.sid, "owner", "agent2", text="TERMINAL")
         self.aproba_permisiune()

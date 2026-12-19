@@ -58,7 +58,7 @@ sesiunile de agent, deci nu poate duce numele unuia singur. De aceea handle-ul n
 | `canal_predictie {actiune: adauga\|lista\|puncteaza, …}` | predicții și calibrare (Brier) |
 | `canal_agent {actiune: lista\|adauga, …}` | contracte de intrare (tip, încredere, durată, vizibilitate, buget, trezire, pereche); `owner`, reactivarea eliminatului și contractul unui participant existent nu trec prin MCP |
 | `canal_gandire {id?}` | hook-uri de gândire: consens prematur, detector de ecou, contor de dezacord, memento de memorie |
-| `canal_acp {actiune: porneste\|opreste\|lista\|prompt\|slash\|anuleaza\|config\|mod_acp\|modele\|comenzi\|sesiuni\|sesiune\|consum\|stare\|transfera\|deleaga\|rutare, …}` | agenți ACP: pornire și control, cu gărzi (nu-ți ridici permisiunile, `deplin` doar de la owner, controlezi doar agenții porniți de tine; autentificarea și deciziile de permisiune/elicitation sunt ale owner-ului, nu prin MCP) |
+| `canal_acp {actiune: porneste\|opreste\|lista\|prompt\|slash\|anuleaza\|config\|mod_acp\|modele\|comenzi\|sesiuni\|sesiune\|consum\|stare\|transfera, …}` | agenți ACP: pornire și control, cu gărzi (nu-ți ridici permisiunile, `deplin` doar de la owner, controlezi doar agenții porniți de tine; autentificarea și deciziile de permisiune/elicitation sunt ale owner-ului, nu prin MCP) |
 
 **Identitatea MCP e declarativă, cu două legături tari** (model de încredere locală, fără parole):
 handle-ul legat de sesiunea clientului nu poate fi contrazis de un `handle` explicit, participanții
@@ -77,9 +77,10 @@ Toate acceptă `sesiune` (implicit `$CANAL_SESIUNE` sau singura sesiune deschis�
 trunchia un rezultat prea mare, iar un mesaj «livrat» fără sfârșit e mai rău decât unul care spune câte mai sunt.
 Erorile de validare (CanalError) vin ca text cu `isError: true`, nu ca eroare de server.
 
-**Regula de rutare ACP/MCP** (decizia owner-ului, 18 decembrie 2026): owner → agent anume prin ACP;
-agent → echipă / alt agent prin canal/MCP (sursa unică de adevăr a colaborării); trezirea unui agent
-ACP cu prompt scurt prin ACP, fără conținut duplicat; niciodată același mesaj pe ambele canale.
+**Chatul comun** (decizia owner-ului, 19 decembrie 2026): agenții ACP porniți sunt treziți de
+canalul de așteptare la orice mesaj din canal; `@handle` e adresare, nu trigger, iar regula de
+tăcere (`[[tac]]`) ține zgomotul jos. Agent → echipă prin canal/MCP (sursa unică de adevăr);
+niciodată același mesaj pe două căi.
 Detalii: `REGULI.md` §10, `docs/acp.md`.
 
 ## ZCode

@@ -252,7 +252,11 @@ export default function App() {
       } catch (e) {
         if (!genRef.current.isCurrent(gen)) return;
         if (e instanceof NoSessionsError) {
+          // baza goală (inclusiv după ștergerea ultimei sesiuni): FirstRun,
+          // nu snapshotul sesiunii șterse
           setNoSessions(true);
+          setSnap(null);
+          loadedRef.current = null;
           setError("");
           return;
         }
@@ -295,7 +299,14 @@ export default function App() {
       try {
         await api.getSnapshot(sid || undefined, { light: true });
         if (alive) { setActiveApi(api); setError(""); }
-      } catch { /* încă jos: rămânem pe mock cu banner */ }
+      } catch (e) {
+        if (e instanceof NoSessionsError) {
+          // nucleul a pornit târziu, cu baza goală: nu rămânem pe mock,
+          // trecem pe API-ul real și refresh-ul arată FirstRun
+          if (alive) { setActiveApi(api); setError(""); setNoSessions(true); setSnap(null); }
+        }
+        /* altfel încă jos: rămânem pe mock cu banner */
+      }
       finally { inFlight = false; }
     }, 15000);
     return () => { alive = false; window.clearInterval(t); };
@@ -543,7 +554,7 @@ export default function App() {
       </div>
     );
   }
-  if (noSessions && !snap) {
+  if (noSessions) {
     return (
       <FirstRun
         onCreate={async (name, goal, proj) => {
@@ -587,6 +598,7 @@ export default function App() {
         localStorage.removeItem("canal.s");
         const next = snap.sessions.find((s) => s.id !== sid && !s.closed) || snap.sessions.find((s) => s.id !== sid);
         if (next) setSid(next.id);
+        else { setSnap(null); setSid(""); setNoSessions(true); }
       }} />)}
     </>
   );
@@ -611,8 +623,10 @@ export default function App() {
               "---",
               { label: "Șterge sesiunea", danger: true, fn: () => setDialog({
                 node: <DeleteSessionDialog ctx={ctx} sid={sid} name={sess.name} onDeleted={() => {
-                  const next = snap.sessions.find((s) => s.id !== sid && !s.closed);
+                  const next = snap.sessions.find((s) => s.id !== sid && !s.closed)
+                    || snap.sessions.find((s) => s.id !== sid);
                   if (next) setSid(next.id);
+                  else { setSnap(null); setSid(""); setNoSessions(true); }
                 }} /> }),
               },
             ])}>

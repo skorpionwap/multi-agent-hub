@@ -98,11 +98,12 @@ cartografiază. Documentele conceptuale: `docs/perspectiva-brainstorming-muse.md
   auto-atribuie: le dă owner-ul sau un moderator existent (moderatorul avansează fazele și
   dezvăluie runda oarbă); agentul ACP pornit cu rol de putere îl pornește doar owner-ul.
 - **Faze în brainstorming (cu nivele, 18 decembrie 2026):** la deschidere alegi nivelul —
-  `minimal` (runda oarbă sigilată → cartografiere → decizie, cu elemente la cerere:
-  contraargument, steelman, sinteză, raport minoritar) sau `complet` (încadrare → generare
-  oarbă → cartografiere → atac structurat de la ne-autor → polenizare → sinteză de ne-autor →
+  `minimal` (runda oarbă sigilată → cartografiere → contraargument obligatoriu → decizie;
+  elementele — steelman, sinteză, raport minoritar — se depun la cerere) sau `complet` (încadrare →
+  generare oarbă → cartografiere → atac structurat de la ne-autor → polenizare → sinteză de ne-autor →
   decizie + raport minoritar). În generare nu se evaluează; la complet fazele se succed strict,
-  la minimal poți sări direct la decizie. Elementele se pot depune în ambele nivele după dezvăluire.
+  la minimal sari doar fazele opționale (atac/polenizare/sinteză), niciodată runda oarbă sau
+  cartografierea. Elementele se depun în ambele nivele după dezvăluire, niciodată după închidere.
 - **Planul e o ipoteză:** riscuri, puncte de decizie, plan B, estimări cu interval și bază,
   condiție de schimbare, cine verifică (altul decât cine implementează), întreținere, necunoscutul
   declarat. Verificare: `canal plan ipoteza --fisier plan.md`.
@@ -118,10 +119,13 @@ Canalul poate porni agenți prin ACP (Agent Client Protocol v1): `./canal agent 
 control (pornire, prompt, activitate, permisiuni), MCP rămâne planul de colaborare (agentul
 pornit primește serverul MCP al canalului). Detalii: `docs/acp.md`.
 
-- **Chatul unic** (decizia owner-ului, 18 decembrie 2026): canalul e singura suprafață de
-  vorbire. Scrii în canal `@agent mesaj` — mesajul rămâne în chat, iar canalul îl rutază ca
-  prompt agentului ACP menționat; agentul răspunde tot în canal. Fără `@` — mesajul rămâne în
-  canal pentru toți, nimeni nu e promptat automat. **Niciodată același mesaj pe două căi.**
+- **Chatul comun** (decizia owner-ului, 19 decembrie 2026): canalul e singura suprafață de
+  vorbire. Fiecare agent ACP pornit primește mesajele noi prin canalul de așteptare, la orice
+  mesaj; `@handle` e **adresare, nu trigger** (excepția e consilierul web, trezit doar la
+  `@consilier-web`). **Regula de tăcere:** neadresat și fără nimic material de adăugat → agentul
+  răspunde exact `[[tac]]` și nu se postează nimic. Mesajele de sistem nu trezesc pe nimeni.
+  Livrarea e confirmată per agent (livrat / agent oprit, îl așteaptă la pornire / eșuat) și
+  idempotentă la retrimitere. **Niciodată același mesaj pe două căi.**
 
 - **Legea permisiunilor — doar două stări (18 decembrie 2026):** accesul unui agent e `deplin`
   (acordat de owner: lege, allow la orice, fără nicio excepție — nici tip necunoscut, nici

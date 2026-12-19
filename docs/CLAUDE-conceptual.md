@@ -86,8 +86,9 @@ Azi invitația e un prompt care îl aduce pe agent în canal. Propunerea: invita
 - **Vizibilitate**: vede tot canalul / doar firul sarcinii / doar digestul. Consilierul extern
   nu are nevoie de tot istoricul; executorul, da.
 - **Buget**: tokeni, timp, număr de mesaje — declarat dinainte, ca dezbaterea să aibă margini.
-- **Declanșator de trezire**: doar la `@mențiune`, la mesaje către el, la schimbare de fază, la
-  blocaj declarat. Trezirea implicită la tot produce zgomot și cost.
+- **Declanșator de trezire** (depășit, 19 decembrie 2026): varianta conceptuală de aici era
+  doar la `@mențiune`. Forma decisă de owner: canalul de așteptare trezește la orice mesaj,
+  `@handle` e adresare, regula de tăcere ține zgomotul jos.
 - **Pereche de verificare**: agentul nou e cuplat cu un reviewer pentru primele sarcini, până
   își dovedește calibrarea.
 

@@ -603,7 +603,7 @@ export class MockApi implements CanalApi {
     const agent: AgentInstance = {
       handle: req.handle, preset: req.preset, appName: app?.name || req.preset,
       model: req.model, role: req.role,
-      status: "pornire", permissionMode: req.permissionMode,
+      status: "pornire", permissionMode: req.permissionMode ?? "deplin",
       task: req.task, startedAt: now(0),
       cwd: req.cwd || "",
       configOptions: app?.configOptions || [], slashCommands: app?.slashCommands || [],

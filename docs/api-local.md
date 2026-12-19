@@ -208,13 +208,15 @@ Corp (orice subset, `de: "owner"` obligatoriu): `{de: "owner", goal, project_dir
 
 ### `POST /api/v1/sesiuni/{s}/mesaje`
 Corp: `{de, text, catre? ("toți" implicit, sau handle), tip? (info implicit;
-propunere|întrebare|decizie|info|blocaj), raspuns_la?}` → `{n, ts, rulat_catre}`.
+propunere|întrebare|decizie|info|blocaj), raspuns_la?, idempotency_key?}` →
+`{n, ts, livrari, rulat_catre}`.
 Gărzile se aplică: `decizie` doar owner-ul,
 garda de fază a brainstormingului activ, acordul scump (în dezbatere).
-**Chat unic:** dacă textul începe cu `@handle` și există agent ACP cu acel handle,
-mesajul rămâne în canal și e rutat ca prompt agentului menționat
-(doar owner-ul sau cel care l-a pornit); `rulat_catre` listează handle-urile către
-care a plecat prompt (fără potrivire: `[]`).
+**Chat comun:** fiecare agent ACP pornit primește mesajul prin canalul de așteptare,
+indiferent de mențiune (`@handle` e adresare, nu trigger). `livrari` arată starea reală
+per agent (`in_asteptare | agent_oprit | in_lucru | livrat | esuat`); `rulat_catre`
+rămâne pentru compatibilitate (agenții cu livrare în așteptare). Cu aceeași
+`idempotency_key` retrimiterea întoarce același mesaj (`duplicat: true`), fără dublură.
 
 ### `POST /api/v1/sesiuni/{s}/mesaje/{n}/ack` `{de, nota?}` → `{n, ts}` (eveniment de tablou)
 ### `GET /api/v1/sesiuni/{s}/ack?dupa=N` → `[{n, ts, de, mesaj, nota}]`
@@ -274,12 +276,13 @@ cunoscute în `PATH` (claude/codex/opencode/agy/zcode-agent/zcode-acp-server/npx
 și inventarul skill-urilor locale `.agents/skills` ale proiectului sesiunii
 (fără conținut). Doar detectare: nu pornește nimic.
 
-### Chat unic: rutarea mențiunilor către agenți ACP
+### Chat comun: trezire la orice mesaj
 Regulile de rutare per tip de sarcină și delegarea au fost eliminate (decizia
-owner-ului, 18 decembrie 2026). Intrarea către un agent ACP e mesajul din canal:
-`POST /api/v1/sesiuni/{s}/mesaje` cu text care începe cu `@handle` → prompt
-agentului menționat, răspuns cu `rulat_catre` (vezi Canal/Mesaje). Fără endpoint-uri
-de rutare (`/acp/rutare*`, `/acp/delegare` au fost scoase).
+owner-ului, 18 decembrie 2026). Agenții ACP porniți sunt treziți de canalul de
+așteptare la orice mesaj nou (mai puțin propriul și mesajele de sistem), cu
+adresarea spusă explicit și regula de tăcere `[[tac]]`. Starea livrării:
+`GET /api/v1/sesiuni/{s}/mesaje/{n}/livrari`. Fără endpoint-uri de rutare
+(`/acp/rutare*`, `/acp/delegare` au fost scoase).
 
 ## Agenți ACP — ciclul de viață
 
@@ -327,7 +330,9 @@ Corp:
   opțiunea/modul; altfel avertisment vizibil în canal + eveniment, agentul rămâne pornit.
 - `mod_permisiune` ∈ `intreaba | deplin` — legea permisiunilor (vezi `docs/acp.md`):
   «deplin» îl acordă doar owner-ul (un non-owner cu `deplin` → eroare); valorile
-  vechi `auto|plan` se tratează `intreaba`. Apare și în obiectul agentului.
+  vechi `auto|plan` se tratează `intreaba`. **Lipsa câmpului la invitare de owner
+  înseamnă `deplin`** (încrederea e în invitație); `intreaba` se cere explicit.
+  Repornirea fără câmp păstrează modul existent. Apare și în obiectul agentului.
 - Binar lipsă din PATH → eroare 400 înainte de orice scriere.
 - `owner` nu se pornește; eliminatul nu se reactivează; un agent deja activ cu
   același handle → eroare.
@@ -477,7 +482,8 @@ mapărilor (new/load/resume/fork/list) e vizibil și persistă între porniri.
   `{de, titlu, problema?, constrangeri?, criterii?, buget?, prag?, anonim?,
   nivel?}` →
   brainstormingul + `memento` (precedentul din memorie). `nivel` ∈ `minimal`
-  (runda oarbă + cartografiere + elemente la cerere) | `complet` (toate fazele,
+  (runda oarbă sigilată + cartografiere + contraargument obligatoriu; fazele
+  opționale se sar) | `complet` (toate fazele,
   în ordine — implicit).
 - `GET /api/v1/sesiuni/{s}/brainstorming/{id}` (opțional `?pentru=owner`) →
   `{…, itemi: [{id, tip, autor, text, parinti, tinta, dovada_convingere, sigilat,
@@ -490,7 +496,8 @@ mapărilor (new/load/resume/fork/list) e vizibil și persistă între porniri.
 - `POST …/brainstorming/{id}/faza` `{de, la}` → `{id, faza, dezvaluite}`
   (fazele merg doar înainte: incadrare → generare → cartografiere → atac →
   polenizare → sinteza → decizie → inchis; la nivel `complet` se succed strict,
-  la `minimal` poți sări peste atac/polenizare/sinteză)
+  la `minimal` sari doar peste atac/polenizare/sinteză, niciodată peste
+  generarea oarbă/cartografiere; după `inchis` nu se mai depun elemente)
 - `POST …/brainstorming/{id}/propuneri` `{de, text, dovada?}` → `{"id": item}`
   (sigilată automat peste pragul mare)
 - `POST …/brainstorming/{id}/cartografie` `{de, prag?}` → `{familii, ecou, …}`
@@ -502,7 +509,8 @@ mapărilor (new/load/resume/fork/list) e vizibil și persistă între porniri.
 - `POST …/brainstorming/{id}/experiment` · `/premortem` · `/pozitie` `{de, text}` → `{"id": item}`
 - `POST …/brainstorming/{id}/decide` `{de: "owner", decizie, motiv?, fara_contraargument?}`
   → `{id, memorie, rapoarte_minoritare, contraargumente}`
-  (la nivel `complet`, decizia vine după sinteză)
+  (la nivel `complet`, decizia vine după sinteză; la `minimal`, decizia cere
+  propunere dezvăluită + contraargument, fără scăpare; re-decizia e refuzată)
 - `POST /api/v1/sesiuni/{s}/brainstorming/ruleta` `{seed?}` → `{"constrangere": "…"}`
 
 ## Planuri

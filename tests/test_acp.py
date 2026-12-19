@@ -384,35 +384,37 @@ class CliAcp(Baza):
 
 
 class RutareMentiuni(Baza):
-    """Chatul unic (18 dec): mesajul din canal cu @handle → prompt ACP, o singură cale."""
+    """Chatul comun: `@handle` e adresare, nu trigger. Trezirea vine din
+    canalul de așteptare (livrări per mesaj), la orice mesaj, pentru fiecare
+    agent ACP pornit mai puțin autorul."""
 
-    def test_mentiune_catre_agent_acp_ruteaza_promptul(self):
+    def _agent(self, handle="A", pornit_de="owner"):
         acp.ensure_schema(self.c)
-        self.c.execute("INSERT INTO acp_agents(session,handle,mod_permisiune,ts,actualizat) "
-                       "VALUES(?,?,'intreaba',?,?)", (self.sid, "A", core.now(), core.now()))
-        rulate = acp.rutare_mentiuni(self.c, self.sid, "owner", "@A ce faci cu planul?")
-        self.assertEqual(rulate, ["A"])
-        cmd = self.c.execute(
-            "SELECT actiune,text FROM acp_commands WHERE session=? AND handle='A' "
-            "ORDER BY id DESC LIMIT 1", (self.sid,)).fetchone()
-        self.assertEqual(cmd["actiune"], "prompt")
-        self.assertIn("ce faci cu planul?", cmd["text"])
-        self.assertNotIn("@A", cmd["text"])
-        # fără @: mesajul rămâne doar în canal, nimeni nu e promptat
+        self.c.execute("INSERT INTO acp_agents(session,handle,pornit_de,mod_permisiune,ts,actualizat) "
+                       "VALUES(?,?,?,?,?,?)", (self.sid, handle, pornit_de, "intreaba",
+                                               core.now(), core.now()))
+
+    def test_mentiunea_e_adresare_nu_prompt_separat(self):
+        self._agent("A")
+        self.assertEqual(acp.rutare_mentiuni(self.c, self.sid, "owner", "@A, ce faci?"), ["A"])
+        # niciun prompt separat în coadă: livrarea se face prin canalul de așteptare
+        self.assertEqual(self.c.execute(
+            "SELECT COUNT(*) FROM acp_commands WHERE handle='A'").fetchone()[0], 0)
+        # fără @: nimeni nu e adresat, dar mesajul tot trezește (livrare la postare)
         self.assertEqual(acp.rutare_mentiuni(self.c, self.sid, "owner", "salut tuturor"), [])
+        r = acp.post_in_canal(self.c, self.sid, "owner", "salut tuturor")
+        self.assertEqual([l["handle"] for l in r["livrari"]], ["A"])
 
     def test_mentiunea_catre_ne_agent_ramane_doar_mesaj(self):
-        # B e participant CLI, nu agent ACP: mențiunea nu generează prompt
         self.assertEqual(acp.rutare_mentiuni(self.c, self.sid, "owner", "@B ce faci?"), [])
         self.assertEqual(self.c.execute("SELECT COUNT(*) FROM acp_commands WHERE handle='B'",
                                         ()).fetchone()[0], 0)
 
-    def test_non_owner_nu_ruteaza_agentul_altuia(self):
-        acp.ensure_schema(self.c)
-        self.c.execute("INSERT INTO acp_agents(session,handle,pornit_de,mod_permisiune,ts,actualizat) "
-                       "VALUES(?,?,'owner','intreaba',?,?)", (self.sid, "A", core.now(), core.now()))
-        with self.assertRaises(core.CanalError):
-            acp.rutare_mentiuni(self.c, self.sid, "B", "@A hai la treabă")
+    def test_oricine_poate_adresa_un_agent(self):
+        # adresarea nu e rutare privilegiată: B poate vorbi cu A în chatul comun;
+        # garda rămâne la pornire/permisiuni, nu la vorbire
+        self._agent("A", pornit_de="owner")
+        self.assertEqual(acp.rutare_mentiuni(self.c, self.sid, "B", "@A hai la treabă"), ["A"])
 
 
 if __name__ == "__main__":

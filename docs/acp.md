@@ -189,10 +189,11 @@ ZCode; starea verificată în documentație:
 ./canal acp opreste --de owner --pe claude-rev
 ```
 
-**Chat unic (decizia owner-ului, 18 decembrie 2026):** mesajul din canal care începe cu
-`@handle` e singura intrare către agentul ACP — rămâne în chat și e rutat automat ca
-prompt agentului menționat (`acp.rutare_mentiuni`, CLI/HTTP/MCP; o face owner-ul sau
-cel care a pornit agentul). Fără `@`: mesajul rămâne doar în canal, nimeni nu e promptat.
+**Chat comun (decizia owner-ului, 19 decembrie 2026):** fiecare agent ACP pornit primește
+mesajele noi din sesiune prin canalul de așteptare, la orice mesaj, pe toate căile de postare
+(UI/API v1, MCP, legacy, CLI — aceeași funcție `acp.post_in_canal`). `@handle` e adresare, nu
+trigger; adresarea (ție / echipei / altcuiva) ajunge la agent ca informație, iar regula de
+tăcere (`[[tac]]`, nepostat) ține zgomotul jos. Livrarea e confirmată per agent și idempotentă.
 
 Din MCP: unealta `canal_acp` (`porneste | opreste | lista | prompt | slash | anuleaza |
 config | mod_acp | modele | comenzi | sesiuni | sesiune | consum | stare | transfera`),
@@ -289,11 +290,13 @@ memorie și calibrare — nu devenim o copie a lor.
   nativ pe același agent rămâne `session/fork` gated.
 - **Rutare per tip de sarcină** (Poracode), simplificată la decizia owner-ului:
   regulile per tip de sarcină și delegarea au fost eliminate (18 decembrie 2026);
-  a rămas **chat-ul unic** — mesajul din canal cu `@handle` e rutat ca prompt
-  agentului ACP menționat (`acp.rutare_mentiuni`), de owner sau de cel care l-a pornit.
+  a rămas **chatul comun** — canalul de așteptare trezește fiecare agent ACP pornit la orice
+  mesaj, `@handle` e doar adresare, regula de tăcere ține zgomotul jos.
 - **Moduri de permisiune** (kana Ask/Plan/Auto/Full Access): reduse la două stări —
   `intreaba` (owner-ul decide fiecare operație) și `deplin` (allow la orice,
-  acordat și retras doar de owner).
+  acordat și retras doar de owner). **Implicit la invitare de owner: `deplin`** —
+  încrederea e în invitație; `intreaba` e opțiunea explicită. Non-owner pornește cu
+  `intreaba` și nu poate acorda `deplin`.
 - **Detectare de lansatoare și skill-uri locale** (acp-hub, OneAgent):
   `GET /api/v1/acp/lansatoare` + `canal acp presetari` arată binarele cunoscute din
   PATH și inventarul `.agents/skills`, fără să pornească nimic.

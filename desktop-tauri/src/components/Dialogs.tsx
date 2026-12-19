@@ -645,7 +645,7 @@ export function InviteAgentDialog({ ctx, preset0 }: { ctx: ViewProps; preset0?: 
   const [role, setRole] = React.useState("");
   const [cwd, setCwd] = React.useState(ctx.snap.session.projectDir || "");
   const [task, setTask] = React.useState("");
-  const [permMode, setPermMode] = React.useState<PermissionMode>("intreaba");
+  const [permMode, setPermMode] = React.useState<PermissionMode>("deplin");
   React.useEffect(() => {
     setModel(app?.models.find((m) => m.current)?.id || app?.models[0]?.id || "");
     setHandle((h) => h || `${preset}-${(role || "agent").replace(/[^a-z0-9-]/gi, "-").toLowerCase()}`);
@@ -655,7 +655,8 @@ export function InviteAgentDialog({ ctx, preset0 }: { ctx: ViewProps; preset0?: 
     <div>
       <h3>🤖 Invită agent ACP</h3>
       <p className="ddesc">Agentul pornește cu rolul și folderul pe care i le dai și vorbește în chatul canalului.
-        Fără acces deplin, fiecare operație îi ajunge la tine cu refuz implicit la timeout.</p>
+        Implicit are acces deplin — încrederea e în invitație. «Întreabă» rămâne opțiunea explicită
+        pentru un agent de test: fiecare operație îți ajunge ție, cu refuz implicit la timeout.</p>
       <div className="dbody">
         <div className="frow2">
           <label>Aplicație</label>

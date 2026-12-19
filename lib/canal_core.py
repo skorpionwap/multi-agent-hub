@@ -59,6 +59,10 @@ CREATE TABLE IF NOT EXISTS reservations(
   PRIMARY KEY(session, path));
 CREATE TABLE IF NOT EXISTS meta(
   key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS message_deliveries(
+  session TEXT NOT NULL, message_n INTEGER NOT NULL, handle TEXT NOT NULL,
+  status TEXT NOT NULL, detalii TEXT NOT NULL DEFAULT '', ts TEXT NOT NULL,
+  actualizat TEXT NOT NULL, PRIMARY KEY(session, message_n, handle));
 CREATE TABLE IF NOT EXISTS runs(
   pk INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL, de TEXT NOT NULL, nume TEXT NOT NULL,
   cmd TEXT NOT NULL, ts_start TEXT NOT NULL, ts_end TEXT, exit INTEGER, durata REAL);
@@ -73,6 +77,9 @@ MIGRATIONS = [
     ("sessions", "project_dir", "TEXT NOT NULL DEFAULT ''"),
     ("runs", "pid", "INTEGER"),
     ("runs", "ppid", "INTEGER"),  # pid-ul învelișului (canal serial): rularea nu e «întreruptă» cât încă trăiește el
+    # rafinări 19 dec 2026: idempotență la postare + mesaje de sistem (nu trezesc agenții ACP)
+    ("messages", "idempotency_key", "TEXT"),
+    ("messages", "sistem", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 # cod de ieșire al unei rulări ale cărei proces a dispărut fără să raporteze unul (poarta s-a prăbușit);
@@ -108,6 +115,9 @@ def connect(path=None):
                 # verificarea PRAGMA și ALTER-ul nostru — e exact ce voiam, continuăm
                 if "duplicate column name" not in str(e):
                     raise
+    c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_idempotency "
+              "ON messages(session, de, idempotency_key) "
+              "WHERE idempotency_key IS NOT NULL AND idempotency_key<>''")
     return c
 
 
@@ -421,7 +431,7 @@ def set_participant_status(c, sid, handle, status):
         bump(c)
     if status == "eliminat" and handle != "owner":
         try:
-            post(c, sid, "owner", f"👋 `{handle}` a fost dezactivat din sesiune (rezervări eliberate: {eliberate}).", tip="info")
+            post(c, sid, "owner", f"👋 `{handle}` a fost dezactivat din sesiune (rezervări eliberate: {eliberate}).", tip="info", sistem=True)
         except CanalError:
             pass
 
@@ -431,7 +441,36 @@ def _next_n(c, table, sid):
     return (c.execute(f"SELECT COALESCE(MAX(n),0) FROM {table} WHERE session=?", (sid,)).fetchone()[0]) + 1
 
 
-def post(c, sid, de, text, catre="toți", tip="info", raspuns_la=None):
+def _pid_viu(pid):
+    if not pid:
+        return False
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def livrari_mesaj(c, sid, n):
+    """Starea reală a livrării mesajului #n către agenții ACP din sesiune:
+    in_asteptare (supervizor viu, urmează promptul) / agent_oprit (îl așteaptă
+    la pornire, prin cursorul de livrări) / in_lucru / livrat / esuat."""
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='message_deliveries'").fetchone():
+        return []
+    return [{"handle": r["handle"], "status": r["status"], "detalii": r["detalii"]}
+            for r in c.execute("SELECT handle,status,detalii FROM message_deliveries "
+                               "WHERE session=? AND message_n=? ORDER BY handle", (sid, n))]
+
+
+def post(c, sid, de, text, catre="toți", tip="info", raspuns_la=None,
+         idempotency_key=None, sistem=False):
+    """Postează în chatul comun. Cu `idempotency_key`, retrimiterea cu aceeași
+    cheie (același autor, aceeași sesiune) întoarce mesajul existent, fără
+    duplicat. Mesajele non-sistem creează câte o livrare pentru fiecare agent
+    ACP din sesiune (mai puțin autorul): trezirea vine din canalul de
+    așteptare al supervizorului, `@handle` e doar adresare. Mesajele de
+    sistem (`sistem=True`: permisiuni, elicitation, anunțuri interne) nu
+    trezesc pe nimeni — altfel fiecare anunț ar produce o furtună de prompturi."""
     get_session(c, sid)
     # fără participanți-fantome (E6) și fără participanți eliminați
     de = _actor(c, sid, de)
@@ -440,23 +479,62 @@ def post(c, sid, de, text, catre="toți", tip="info", raspuns_la=None):
         raise CanalError("mesaj fără text")
     tip = norm_tip(tip)
     catre = norm_catre(catre, c, sid)
+    cheie = (str(idempotency_key).strip()[:200] if idempotency_key else None) or None
+    # tabelele noi pot lipsi pe o bază veche deschisă fără connect() (teste vechi):
+    # le creăm aditiv înainte de tranzacție, nu în mijlocul ei
+    if not c.in_transaction:
+        c.executescript("CREATE TABLE IF NOT EXISTS message_deliveries("
+                        "session TEXT NOT NULL, message_n INTEGER NOT NULL, handle TEXT NOT NULL,"
+                        "status TEXT NOT NULL, detalii TEXT NOT NULL DEFAULT '', ts TEXT NOT NULL,"
+                        "actualizat TEXT NOT NULL, PRIMARY KEY(session, message_n, handle));")
+        cols = {r[1] for r in c.execute("PRAGMA table_info(messages)")}
+        for col, decl in (("idempotency_key", "TEXT"), ("sistem", "INTEGER NOT NULL DEFAULT 0")):
+            if col not in cols:
+                c.execute(f"ALTER TABLE messages ADD COLUMN {col} {decl}")
+        c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_idempotency "
+                  "ON messages(session, de, idempotency_key) "
+                  "WHERE idempotency_key IS NOT NULL AND idempotency_key<>''")
     c.execute("BEGIN IMMEDIATE")
     try:
+        if cheie:
+            vechi = c.execute("SELECT n,ts FROM messages WHERE session=? AND de=? AND idempotency_key=?",
+                              (sid, de, cheie)).fetchone()
+            if vechi:
+                c.execute("COMMIT")
+                return {"n": vechi["n"], "ts": vechi["ts"], "duplicat": True,
+                        "livrari": livrari_mesaj(c, sid, vechi["n"])}
         if raspuns_la is not None and not c.execute("SELECT 1 FROM messages WHERE session=? AND n=?", (sid, raspuns_la)).fetchone():
             raise CanalError(f"mesajul #{raspuns_la} nu există în această sesiune")
         n = _next_n(c, "messages", sid)
         ts = now()
-        c.execute("INSERT INTO messages(session,n,ts,de,catre,tip,raspuns_la,text) VALUES(?,?,?,?,?,?,?,?)",
-                  (sid, n, ts, de, catre, tip, raspuns_la, text))
+        c.execute("INSERT INTO messages(session,n,ts,de,catre,tip,raspuns_la,text,idempotency_key,sistem) "
+                  "VALUES(?,?,?,?,?,?,?,?,?,?)",
+                  (sid, n, ts, de, catre, tip, raspuns_la, text, cheie, 1 if sistem else 0))
         c.execute("UPDATE participants SET last_seen=? WHERE session=? AND handle=?", (ts, sid, de))
+        livrari = []
+        if not sistem and c.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='acp_agents'").fetchone():
+            for a in c.execute("SELECT handle,status,pid FROM acp_agents WHERE session=?", (sid,)):
+                if a["handle"] == de:
+                    continue  # mesajul propriu nu te trezește pe tine
+                part = c.execute("SELECT status FROM participants WHERE session=? AND handle=?",
+                                 (sid, a["handle"])).fetchone()
+                if part and part["status"] == "eliminat":
+                    continue
+                viu = a["status"] in ("activ", "pornire", "autentificare_necesara") and _pid_viu(a["pid"])
+                stare = "in_asteptare" if viu else "agent_oprit"
+                detalii = "" if viu else "agent oprit — mesajul îl așteaptă la pornire"
+                c.execute("INSERT OR IGNORE INTO message_deliveries"
+                          "(session,message_n,handle,status,detalii,ts,actualizat) VALUES(?,?,?,?,?,?,?)",
+                          (sid, n, a["handle"], stare, detalii, ts, ts))
+                livrari.append({"handle": a["handle"], "status": stare, "detalii": detalii})
         bump(c)
         c.execute("COMMIT")
     except BaseException:
         if c.in_transaction:
             c.execute("ROLLBACK")  # altfel un ROLLBACK fără tranzacție maschează eroarea originală (#239.8)
         raise
-    return {"n": n, "ts": ts}
-
+    return {"n": n, "ts": ts, "livrari": livrari}
 
 def messages(c, sid, after=0, last=0):
     if last:

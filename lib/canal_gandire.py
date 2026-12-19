@@ -2,8 +2,9 @@
 
 Ce a rămas aici după sortarea din 18 decembrie 2026 (decizie owner): DOAR
 brainstormingul structurat, cu nivele —
-  * minimal  = runda oarbă sigilată + cartografiere + elementele la cerere
-               (contraargument, steelman, sinteză…) + decizia;
+  * minimal  = runda oarbă sigilată + cartografiere + un contraargument
+               obligatoriu + decizia; fazele opționale (atac ca fază,
+               polenizare, sinteză) se sar, elementele se depun la cerere;
   * complet  = toate cele 7 faze, în ordine strictă: încadrare → generare oarbă →
                cartografiere → atac → polenizare → sinteză → decizie.
 Elementele (atac/steelman/hibrid/sinteză/raport minoritar/experiment/premortem)
@@ -124,7 +125,8 @@ def memory_memento(c, sid, subiect, limit=5):
 def open_brainstorm(c, sid, de, titlu, problema="", constrangeri="", criterii="",
                     buget="", prag="mare", anonim=False, nivel="complet"):
     """Încadrarea: problema, constrângerile, criteriile de alegere. `nivel`:
-    minimal (runda oarbă + cartografiere + elemente la cerere) sau complet
+    minimal (runda oarbă sigilată + cartografiere + contraargument obligatoriu,
+    fără fazele opționale) sau complet
     (toate fazele, în ordine). La deschidere se injectează memento-ul de memorie."""
     ensure_schema(c)
     de = _actor(c, sid, de)
@@ -147,8 +149,8 @@ def open_brainstorm(c, sid, de, titlu, problema="", constrangeri="", criterii=""
     linii = [f"🧠 Brainstorming #{bid} deschis: **{titlu}** (nivel: {nivel}, prag: {prag}"
              + (f", buget: {buget}" if buget else "") + (", anonim temporar" if anonim else "") + ")"]
     if nivel == "minimal":
-        linii.append("Drum: generare oarbă → cartografiere → decizie. Elementele "
-                     "(contraargument, steelman, sinteză…) se depun la cerere, după dezvăluire.")
+        linii.append("Drum: generare oarbă sigilată → cartografiere → contraargument "
+                     "obligatoriu → decizie. Elementele (steelman, sinteză…) se depun la cerere, după dezvăluire.")
     else:
         linii.append("Drum complet: încadrare → generare oarbă → cartografiere → atac → "
                      "polenizare → sinteză → decizie.")
@@ -186,6 +188,13 @@ def set_brainstorm_phase(c, bid, de, faza):
         tinta = FAZE_BRAINSTORM.index(faza)
         if tinta <= curenta:
             raise core.CanalError(f"fazele merg doar înainte: ești deja la `{bs['faza']}`")
+        if bs["faza"] == "inchis":
+            raise core.CanalError("brainstormingul e închis — fazele nu mai avansează")
+        if bs["nivel"] == "minimal" and bs["faza"] in ("incadrare", "generare") and tinta != curenta + 1:
+            urmat = FAZE_BRAINSTORM[curenta + 1]
+            raise core.CanalError(
+                f"la nivel minimal nu sari peste runda oarbă/cartografiere: ești la "
+                f"`{bs['faza']}`, următoarea e `{urmat}`")
         if bs["nivel"] == "complet" and tinta != curenta + 1:
             urmat = FAZE_BRAINSTORM[curenta + 1] if curenta + 1 < len(FAZE_BRAINSTORM) else "—"
             raise core.CanalError(f"la nivel complet fazele se succed strict: ești la `{bs['faza']}`, "
@@ -310,6 +319,8 @@ def cartograph(c, bid, de, prag_similaritate=0.45):
 
 # ───────────────── elemente (după dezvăluire, în ambele nivele) ─────────────────
 def _cere_dezvaluire(bs):
+    if bs["faza"] == "inchis":
+        raise core.CanalError("brainstormingul e închis — elementele nu se mai depun")
     if bs["faza"] in ("incadrare", "generare"):
         raise core.CanalError(f"elementele se depun după dezvăluire (faza curentă: {bs['faza']})")
 
@@ -366,6 +377,7 @@ def add_synthesis(c, bid, de, text, castigator=None):
 
 def add_minority_report(c, bid, de, text, dovada_convingere=""):
     """Raportul minoritar: cine nu e de acord, de ce, ce dovadă l-ar convinge. Nu se șterge."""
+    _cere_dezvaluire(_bs(c, bid))
     if not (dovada_convingere or "").strip():
         raise core.CanalError("raportul minoritar cere «ce dovadă te-ar convinge» "
                               "(pozițiile fără condiție de răzgândire sunt dogme)")
@@ -374,15 +386,18 @@ def add_minority_report(c, bid, de, text, dovada_convingere=""):
 
 def add_experiment(c, bid, de, text):
     """Arbitraj: experimentul cel mai ieftin care ar decide, nu verdict de autoritate."""
+    _cere_dezvaluire(_bs(c, bid))
     return _add_item(c, bid, de, "experiment", text)
 
 
 def add_premortem(c, bid, de, text):
+    _cere_dezvaluire(_bs(c, bid))
     return _add_item(c, bid, de, "premortem", text)
 
 
 def change_position(c, bid, de, text):
     """Schimbarea de poziție se înregistrează: o sesiune cu zero schimbări probabil n-a fost dezbatere."""
+    _cere_dezvaluire(_bs(c, bid))
     return _add_item(c, bid, de, "pozitie_schimbata", text)
 
 
@@ -401,13 +416,26 @@ def decide_brainstorm(c, bid, de, decizie, motiv="", fara_contraargument=False):
         if de != "owner":
             raise core.CanalError("owner-ul decide, sistemul cartografiază: închiderea cu decizie "
                                   "o face owner-ul (agenții propun, atacă, sintetizează)")
+        if bs["faza"] == "inchis":
+            raise core.CanalError("brainstormingul e deja închis — decizia nu se suprascrie tăcut; "
+                                  "deschide o rundă nouă dacă s-a schimbat ceva")
         if bs["nivel"] == "complet":
             if bs["faza"] not in ("sinteza", "decizie"):
                 raise core.CanalError(f"la nivel complet decizia vine după sinteză (faza curentă: {bs['faza']})")
         elif bs["faza"] in ("incadrare", "generare"):
             raise core.CanalError(f"decizia vine după dezvăluire (faza curentă: {bs['faza']})")
         itemi = _items(c, bid)
+        if bs["nivel"] == "minimal":
+            propuneri = [i for i in itemi if i["tip"] == "propunere" and not i["sigilat"]]
+            if not propuneri:
+                raise core.CanalError(
+                    "la nivel minimal decizia cere runda oarbă: cel puțin o propunere "
+                    "depuse sigilat și dezvăluită la cartografiere")
         contra = [i for i in itemi if i["tip"] == "contraargument"]
+        if bs["nivel"] == "minimal" and not contra:
+            raise core.CanalError(
+                "la nivel minimal contraargumentul e obligatoriu (nucleul dezacordului): "
+                "niciun contraargument înregistrat de ne-autor — fără declarație de scăpare")
         if not contra and not fara_contraargument:
             raise core.CanalError("contraargument obligatoriu: niciun contraargument înregistrat de "
                                   "ne-autor. Formulează unul sau declară explicit că nimeni n-a găsit "
